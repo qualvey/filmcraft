@@ -36,6 +36,7 @@ struct Group {
     high: i64,
     delta: Tick,
     snap: Option<(Tick, f32)>,
+    copy: bool,
     ended: bool,
 }
 
@@ -130,6 +131,7 @@ impl Interaction {
             match &mut state.gesture {
                 Some(Gesture::Marquee { end, .. }) => *end = pos,
                 Some(Gesture::Group(group)) => {
+                    group.copy = ui.input(|i| i.modifiers.alt);
                     update(group, &state.points, pos, ui.input(|i| i.modifiers.shift), app.session.playhead(), app.session.sequence_rate())
                 }
                 None => {}
@@ -187,6 +189,7 @@ impl Interaction {
                     high,
                     delta: Tick::ZERO,
                     snap: None,
+                    copy: ui.input(|i| i.modifiers.alt),
                     ended: false,
                 };
                 if let Some(pos) = response.interact_pointer_pos() {
@@ -196,10 +199,15 @@ impl Interaction {
             }
         }
         if let Some(Gesture::Group(group)) = &mut self.state.gesture {
+            group.copy = ui.input(|i| i.modifiers.alt);
             if group.anchor == key && response.drag_stopped_by(egui::PointerButton::Primary) {
                 group.ended = true;
             }
             if group.keys.contains(&key) {
+                if group.copy {
+                    let col = if app.ui.keyframe_selection.contains(&key) { app.tokens.hot_text } else { Color32::from_rgb(0xb0, 0xb0, 0xb0) };
+                    paint(ui.painter(), rect, interp, col);
+                }
                 return rect.translate(vec2((group.delta.0 as f64 * pixels_per_tick) as f32, 0.0));
             }
         }
@@ -229,6 +237,9 @@ impl Interaction {
             }
         }
         if let Some(Gesture::Group(group)) = &self.state.gesture {
+            if group.copy {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::Copy);
+            }
             if let Some((time, x)) = group.snap {
                 let rect = Rect::from_min_max(egui::pos2(x - 1.0, self.area.min.y), egui::pos2(x + 1.0, self.area.max.y));
                 ui.painter().with_clip_rect(self.area).line_segment([rect.center_top(), rect.center_bottom()], Stroke::new(1.0, app.tokens.accent));
@@ -236,7 +247,8 @@ impl Interaction {
             }
             if group.ended {
                 if group.delta != Tick::ZERO {
-                    match app.session.execute("effects.moveKeyframes", json!({"keyframes":group.keys,"delta":group.delta.0})) {
+                    let cmd_params = json!({"keyframes":group.keys,"delta":group.delta.0,"copy":group.copy});
+                    match app.session.execute("effects.moveKeyframes", cmd_params) {
                         Ok(result) => {
                             if let Ok(keys) = serde_json::from_value(result["keyframes"].clone()) {
                                 app.ui.keyframe_selection = keys;
@@ -317,6 +329,7 @@ mod tests {
             high: Tick::from_seconds_f64(1.0).0,
             delta: Tick::ZERO,
             snap: None,
+            copy: false,
             ended: false,
         };
         update(&mut group, &points, egui::pos2(120.0, 0.0), true, Tick::from_seconds_f64(3.0), FrameRate::from_f64(100.0));

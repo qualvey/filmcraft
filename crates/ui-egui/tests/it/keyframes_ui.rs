@@ -493,6 +493,48 @@ fn selected_keyframes_move_together_and_undo_as_one_edit() {
 }
 
 #[test]
+fn alt_drag_copies_keyframes_in_effect_controls() {
+    let (mut d, clip) = Driver::demo();
+    let keys = lane_keys(&mut d, &clip, &[("scale", 1.0), ("scale", 2.0)]);
+    select_keys(&mut d, &keys);
+    let lane = d.rect("effectControls.lane");
+    let from = center(d.rect(&key_id(&d, &keys[0])));
+    let undo = d.harness.state().session.history.undo.len();
+    let before = serde_json::to_value(&d.harness.state().session.project).unwrap();
+
+    let alt = egui::Modifiers { alt: true, ..egui::Modifiers::NONE };
+    d.gesture(from, from + egui::vec2(lane[2] as f32 * 0.15, 0.0), alt, Some("keyframes-alt-drag-copy"));
+
+    let selected = &d.harness.state().ui.keyframe_selection;
+    assert_eq!(selected.len(), 2, "the copied keyframes become the new selection");
+    let delta = selected[0].time - keys[0].time;
+    assert!(delta > Tick::ZERO);
+    for (old, new) in keys.iter().zip(selected) {
+        assert_eq!(new.time, old.time + delta);
+        assert_eq!(new.param, old.param);
+    }
+
+    // Verify both original and copied keyframes exist on the clip
+    let motion = d.parameter(&clip, "motion", "scale");
+    assert_eq!(motion.keyframes.len(), 4, "both originals and copies are present");
+    for orig in &keys {
+        assert!(motion.keyframes.iter().any(|k| k.time == orig.time));
+    }
+    for copied in selected {
+        assert!(motion.keyframes.iter().any(|k| k.time == copied.time));
+    }
+
+    assert_eq!(d.harness.state().session.history.undo.len(), undo + 1);
+    let after = serde_json::to_value(&d.harness.state().session.project).unwrap();
+    d.exec("edit.undo", json!({}));
+    assert_eq!(serde_json::to_value(&d.harness.state().session.project).unwrap(), before);
+    let motion_undone = d.parameter(&clip, "motion", "scale");
+    assert_eq!(motion_undone.keyframes.len(), 2);
+    d.exec("edit.redo", json!({}));
+    assert_eq!(serde_json::to_value(&d.harness.state().session.project).unwrap(), after);
+}
+
+#[test]
 fn shift_snaps_the_group_to_other_rows_at_different_lane_widths() {
     for (width, theme) in [(280.0, "dark"), (480.0, "light")] {
         let (mut d, clip) = Driver::demo();
